@@ -125,7 +125,7 @@ static void test_step_up_half_slab(void) {
 
     bedsim_input_state_t in;
     memset(&in, 0, sizeof(in));
-    in.yaw         = -90.0f; /* face +X */
+    in.yaw         = -90.0f;
     in.move_vector = (bedsim_vec2_t){ 0.0f, 1.0f };
 
     for (int t = 0; t < 10; ++t) {
@@ -148,7 +148,7 @@ static void test_wall_collision(void) {
 
     bedsim_input_state_t in;
     memset(&in, 0, sizeof(in));
-    in.yaw         = -90.0f; /* +X */
+    in.yaw         = -90.0f;
     in.move_vector = (bedsim_vec2_t){ 0.0f, 1.0f };
 
     for (int t = 0; t < 10; ++t) {

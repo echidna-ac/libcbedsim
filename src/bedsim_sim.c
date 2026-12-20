@@ -218,21 +218,18 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
     bedsim_vec3_t vel = s->vel;
     bedsim_vec3_t init_vel = vel;
 
-    /* 1. Y axis */
     bedsim_vec3_t y_vel = { 0.0f, vel.y, 0.0f };
     for (size_t i = 0; i < box_count; ++i) {
         y_vel = bedsim_bb_clip_collide(boxes[i], bb, y_vel, true, NULL);
     }
     bb = bbox_translate(bb, (bedsim_vec3_t){ 0.0f, y_vel.y, 0.0f });
 
-    /* 2. X axis */
     bedsim_vec3_t x_vel = { vel.x, 0.0f, 0.0f };
     for (size_t i = 0; i < box_count; ++i) {
         x_vel = bedsim_bb_clip_collide(boxes[i], bb, x_vel, true, NULL);
     }
     bb = bbox_translate(bb, (bedsim_vec3_t){ x_vel.x, 0.0f, 0.0f });
 
-    /* 3. Z axis */
     bedsim_vec3_t z_vel = { 0.0f, 0.0f, vel.z };
     for (size_t i = 0; i < box_count; ++i) {
         z_vel = bedsim_bb_clip_collide(boxes[i], bb, z_vel, true, NULL);
@@ -244,7 +241,6 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
     bool x_col = fabsf(init_vel.x - normal_vel.x) > 1e-6f;
     bool z_col = fabsf(init_vel.z - normal_vel.z) > 1e-6f;
 
-    /* Step-up logic when colliding horizontally while grounded or falling onto ground */
     if ((x_col || z_col) && (s->on_ground || (y_col && init_vel.y < 0.0f))) {
         bedsim_bbox_t step_bb = bedsim_state_bounding_box(s, sim->options.use_slide_offset);
         bedsim_vec3_t up_vel  = { 0.0f, BEDSIM_STEP_HEIGHT, 0.0f };
@@ -361,7 +357,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
 
     ensure_pose_heights(s);
 
-    /* Record client snapshot */
     s->client.horizontal_collision = input->horizontal_collision;
     s->client.vertical_collision   = input->vertical_collision;
     s->client.last_pos = s->client.pos;
@@ -374,7 +369,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
     s->last_rotation = s->rotation;
     s->rotation      = (bedsim_vec3_t){ input->pitch, input->head_yaw, input->yaw };
 
-    /* Sprint & sneak state */
     if (input->start_sprinting && !input->stop_sprinting) {
         s->sprinting = true;
     } else if (input->stop_sprinting) {
@@ -408,7 +402,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         s->swimming = false;
     }
 
-    /* Update pose height */
     if (s->crawling) {
         s->size.y = s->crawling_height;
     } else if (s->sneaking) {
@@ -417,7 +410,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         s->size.y = s->standing_height;
     }
 
-    /* Process move vector & impulse */
     float mx = bedsim_clamp_float(input->move_vector.x, -1.0f, 1.0f);
     float my = bedsim_clamp_float(input->move_vector.y, -1.0f, 1.0f);
     if (input->move_vector_is_raw) {
@@ -434,7 +426,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
     s->impulse = (bedsim_vec2_t){ mx * 0.98f, my * 0.98f };
     res.input_move_vector = (bedsim_vec2_t){ mx, my };
 
-    /* Handle pending teleports */
     if (s->teleport_pending || s->pending_teleports > 0) {
         s->last_pos = s->pos;
         s->pos      = s->teleport_pending ? s->teleport_pos : s->pending_teleport_pos;
@@ -473,14 +464,12 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         goto finish;
     }
 
-    /* Apply knockback if pending */
     if (s->knockback_pending) {
         s->vel = s->knockback;
         s->knockback_pending = false;
         s->ticks_since_knockback = 0;
     }
 
-    /* Tiny velocity clamp */
     if (fabsf(s->vel.x) < 1e-8f) s->vel.x = 0.0f;
     if (fabsf(s->vel.y) < 1e-8f) s->vel.y = 0.0f;
     if (fabsf(s->vel.z) < 1e-8f) s->vel.z = 0.0f;
@@ -515,7 +504,7 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
             s->vel.y -= 0.02f;
         }
     } else {
-        /* Ground friction & acceleration */
+
         float block_friction = BEDSIM_DEFAULT_BLOCK_FRICTION;
         float accel_mult     = 1.0f;
         bedsim_block_semantics_t ground_sem = bedsim_default_block_semantics(BEDSIM_BLOCK_AIR);
@@ -542,7 +531,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
 
         move_relative(s, move_rel_speed);
 
-        /* Jump */
         float jump_h = (s->jump_strength > 0.0f) ? s->jump_strength : BEDSIM_DEFAULT_JUMP_HEIGHT;
         if (sim->world.get_effect != NULL) {
             int32_t jb_amp = 0;
@@ -557,7 +545,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
             s->jump_delay = BEDSIM_JUMP_DELAY_TICKS;
         }
 
-        /* Apply stuck speed multiplier (cobweb/powder snow) */
         bool had_stuck = (s->stuck_speed_multiplier.x > 0.0f ||
                           s->stuck_speed_multiplier.y > 0.0f ||
                           s->stuck_speed_multiplier.z > 0.0f);
@@ -582,7 +569,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
             }
         }
 
-        /* Gravity & drag */
         if (s->has_gravity) {
             float grav = s->gravity;
             if (sim->world.get_effect != NULL) {
@@ -599,7 +585,6 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         apply_inside_block_effects(sim, s);
     }
 
-    /* Advance tick counters */
     if (s->jump_delay > 0) s->jump_delay--;
     s->ticks_since_knockback++;
     s->ticks_since_teleport++;

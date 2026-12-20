@@ -9,9 +9,6 @@
 extern "C" {
 #endif
 
-/* ============================================================================
- * Physics Constants (ported from oomph-ac/bedsim constants.go)
- * ============================================================================ */
 #define BEDSIM_SPRINT_SPEED_MULTIPLIER          1.3f
 #define BEDSIM_DEFAULT_JUMP_HEIGHT              0.42f
 #define BEDSIM_DEFAULT_AIR_FRICTION             0.91f
@@ -51,7 +48,6 @@ extern "C" {
 #define BEDSIM_MAX_COLLISION_BOXES_PER_BLOCK    16u
 #define BEDSIM_MAX_NEARBY_BOXES                 256u
 
-/* Bedrock Effect IDs */
 #define BEDSIM_EFFECT_SPEED                     1
 #define BEDSIM_EFFECT_SLOWNESS                  2
 #define BEDSIM_EFFECT_JUMP_BOOST                8
@@ -59,13 +55,11 @@ extern "C" {
 #define BEDSIM_EFFECT_SLOW_FALLING              27
 #define BEDSIM_EFFECT_WEAVING                   33
 
-/* Bedrock GameMode IDs */
 #define BEDSIM_GAMEMODE_SURVIVAL                0
 #define BEDSIM_GAMEMODE_CREATIVE                1
 #define BEDSIM_GAMEMODE_ADVENTURE               2
 #define BEDSIM_GAMEMODE_SPECTATOR               6
 
-/* Built-in canonical block IDs for default semantics */
 #define BEDSIM_BLOCK_AIR                        0u
 #define BEDSIM_BLOCK_SOLID                      1u
 #define BEDSIM_BLOCK_WATER                      8u
@@ -106,9 +100,6 @@ typedef enum bedsim_sim_outcome {
     BEDSIM_OUTCOME_INVALID_INPUT        = 6
 } bedsim_sim_outcome_t;
 
-/* ============================================================================
- * Math & Geometry Types
- * ============================================================================ */
 typedef struct bedsim_vec2 {
     float x;
     float y;
@@ -131,9 +122,6 @@ typedef struct bedsim_bbox {
     bedsim_vec3_t max;
 } bedsim_bbox_t;
 
-/* ============================================================================
- * World / Provider Callbacks (Zero Go / C++ Dependency)
- * ============================================================================ */
 typedef struct bedsim_block_semantics {
     float ground_friction;
     float ground_accel_friction_mult;
@@ -154,43 +142,31 @@ typedef struct bedsim_block_semantics {
 typedef struct bedsim_liquid {
     bool    is_water;
     bool    is_lava;
-    uint8_t depth; /* 0 = source, 1..7 = flowing */
+    uint8_t depth;
     bool    falling;
 } bedsim_liquid_t;
 
 typedef struct bedsim_world_provider {
     void *user_data;
 
-    /* Required: returns numeric/canonical block ID at world (x, y, z) */
     uint32_t (*get_block_id)(void *user_data, int32_t x, int32_t y, int32_t z);
 
-    /* Required: fills out_boxes with world-space or block-local AABBs at (x, y, z).
-     * NOTE: boxes must be in block-local [0..1] space or world-space?
-     * Block-local [0..1] space (added to (x,y,z) internally), matching bedsim's BlockCollisions. */
     size_t (*get_block_collisions)(void *user_data, int32_t x, int32_t y, int32_t z,
                                    bedsim_bbox_t *out_boxes, size_t max_boxes);
 
-    /* Required: returns whether chunk (chunk_x, chunk_z) is loaded */
     bool (*is_chunk_loaded)(void *user_data, int32_t chunk_x, int32_t chunk_z);
 
-    /* Optional: resolves custom block movement semantics (NULL uses bedsim_default_block_semantics) */
     bedsim_block_semantics_t (*get_block_semantics)(void *user_data, uint32_t block_id);
 
-    /* Optional: second-layer liquid lookup (NULL falls back to block_id water/lava check) */
     bool (*get_liquid)(void *user_data, int32_t x, int32_t y, int32_t z, bedsim_liquid_t *out_liquid);
 
-    /* Optional: active potion/status effect amplifier */
     bool (*get_effect)(void *user_data, int32_t effect_id, int32_t *out_amplifier);
 
-    /* Optional: inventory / equipment queries */
     bool (*has_elytra)(void *user_data);
     int32_t (*get_enchantment_level)(void *user_data, bedsim_enchantment_t ench);
     bool (*wearing_leather_boots)(void *user_data);
 } bedsim_world_provider_t;
 
-/* ============================================================================
- * Input, State, Options & Result
- * ============================================================================ */
 typedef struct bedsim_input_state {
     bedsim_vec2_t move_vector;
     bool move_vector_is_raw;
@@ -263,7 +239,7 @@ typedef struct bedsim_movement_state {
 
     bedsim_vec2_t slide_offset;
     bedsim_vec2_t impulse;
-    bedsim_vec3_t size; /* width, height, scale */
+    bedsim_vec3_t size;
     bedsim_vec3_t stuck_speed_multiplier;
 
     float standing_height;
@@ -369,9 +345,6 @@ typedef struct bedsim_sim_result {
     bedsim_sim_outcome_t outcome;
 } bedsim_sim_result_t;
 
-/* ============================================================================
- * Public API
- * ============================================================================ */
 void bedsim_init_sin_table(void);
 float bedsim_mc_sin(float val);
 float bedsim_mc_cos(float val);
@@ -398,4 +371,4 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
 }
 #endif
 
-#endif /* CLIB_BEDSIM_H */
+#endif
