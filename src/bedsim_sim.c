@@ -241,6 +241,7 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
     bool x_col = fabsf(init_vel.x - normal_vel.x) > 1e-6f;
     bool z_col = fabsf(init_vel.z - normal_vel.z) > 1e-6f;
 
+    bool did_step = false;
     if ((x_col || z_col) && (s->on_ground || (y_col && init_vel.y < 0.0f))) {
         bedsim_bbox_t step_bb = bedsim_state_bounding_box(s, sim->options.use_slide_offset);
         bedsim_vec3_t up_vel  = { 0.0f, BEDSIM_STEP_HEIGHT, 0.0f };
@@ -269,6 +270,7 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
         bedsim_vec3_t step_total = { sx_vel.x, up_vel.y + down_vel.y, sz_vel.z };
         if (vec3_hz_dist_sqr(step_total) > vec3_hz_dist_sqr(normal_vel)) {
             normal_vel = step_total;
+            did_step = true;
             x_col = fabsf(init_vel.x - normal_vel.x) > 1e-6f;
             y_col = fabsf(init_vel.y - normal_vel.y) > 1e-6f;
             z_col = fabsf(init_vel.z - normal_vel.z) > 1e-6f;
@@ -277,11 +279,12 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
 
     s->last_pos  = s->pos;
     s->pos       = (bedsim_vec3_t){ s->pos.x + normal_vel.x, s->pos.y + normal_vel.y, s->pos.z + normal_vel.z };
-    s->vel       = normal_vel;
+    s->vel       = (bedsim_vec3_t){ normal_vel.x, did_step ? y_vel.y : normal_vel.y, normal_vel.z };
     s->collide_x = x_col;
     s->collide_y = y_col;
     s->collide_z = z_col;
-    s->on_ground = (y_col && init_vel.y < 0.0f) ||
+    s->on_ground = did_step ||
+                   (y_col && init_vel.y < 0.0f) ||
                    (s->on_ground && !y_col && fabsf(init_vel.y) <= 1e-5f);
 }
 
