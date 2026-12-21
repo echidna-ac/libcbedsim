@@ -8,10 +8,15 @@ typedef struct mock_world {
     bool has_step_block;
     bool has_wall_x;
     bool has_water_pool;
+    bool has_ladder;
+    int32_t levitation_amp;
 } mock_world_t;
 
 static uint32_t mock_get_block_id(void *ud, int32_t x, int32_t y, int32_t z) {
     mock_world_t *w = (mock_world_t *)ud;
+    if (w->has_ladder && x == 0 && z == 0 && y >= 0 && y <= 5) {
+        return BEDSIM_BLOCK_LADDER;
+    }
     if (w->has_water_pool && y == 0 && x >= 0 && x <= 4 && z >= 0 && z <= 4) {
         return BEDSIM_BLOCK_WATER;
     }
@@ -53,6 +58,15 @@ static bool mock_is_chunk_loaded(void *ud, int32_t cx, int32_t cz) {
     return true;
 }
 
+static bool mock_get_effect(void *ud, int32_t effect_id, int32_t *out_amp) {
+    mock_world_t *w = (mock_world_t *)ud;
+    if (effect_id == BEDSIM_EFFECT_LEVITATION && w->levitation_amp > 0) {
+        *out_amp = w->levitation_amp - 1;
+        return true;
+    }
+    return false;
+}
+
 static bedsim_simulator_t make_sim(mock_world_t *w) {
     bedsim_simulator_t sim;
     memset(&sim, 0, sizeof(sim));
@@ -60,6 +74,7 @@ static bedsim_simulator_t make_sim(mock_world_t *w) {
     sim.world.get_block_id         = mock_get_block_id;
     sim.world.get_block_collisions = mock_get_block_collisions;
     sim.world.is_chunk_loaded      = mock_is_chunk_loaded;
+    sim.world.get_effect           = mock_get_effect;
     bedsim_options_init_default(&sim.options);
     return sim;
 }
@@ -159,12 +174,52 @@ static void test_wall_collision(void) {
     assert(st.pos.x <= 1.701f);
 }
 
+static void test_elytra_and_variants(void) {
+    mock_world_t w = { 0 };
+    bedsim_simulator_t sim = make_sim(&w);
+    bedsim_movement_state_t st;
+    bedsim_state_init_default(&st);
+    st.pos = (bedsim_vec3_t){ 0.5f, 30.0f, 0.5f };
+    st.vel = (bedsim_vec3_t){ 0.0f, 0.0f, 0.8f };
+    st.gliding = true;
+
+    bedsim_input_state_t in;
+    memset(&in, 0, sizeof(in));
+    in.pitch = -10.0f;
+    in.client_pos = st.pos;
+    in.client_vel = st.vel;
+    bedsim_sim_result_t res = bedsim_simulate(&sim, &st, &in);
+    assert(res.outcome == BEDSIM_OUTCOME_NORMAL);
+    assert(st.vel.y > -0.05f);
+
+    w.has_ladder = true;
+    bedsim_state_init_default(&st);
+    st.pos = (bedsim_vec3_t){ 0.5f, 1.0f, 0.5f };
+    memset(&in, 0, sizeof(in));
+    in.jumping = true;
+    in.client_pos = st.pos;
+    in.client_vel = st.vel;
+    bedsim_simulate(&sim, &st, &in);
+    assert(fabsf(st.vel.y - BEDSIM_CLIMB_SPEED) < 1e-4f);
+
+    w.has_ladder = false;
+    w.levitation_amp = 1;
+    bedsim_state_init_default(&st);
+    st.pos = (bedsim_vec3_t){ 0.5f, 10.0f, 0.5f };
+    memset(&in, 0, sizeof(in));
+    in.client_pos = st.pos;
+    in.client_vel = st.vel;
+    bedsim_simulate(&sim, &st, &in);
+    assert(st.vel.y > 0.0f);
+}
+
 int main(void) {
     test_sin_cos_table();
     test_gravity_and_landing();
     test_jump_and_sprint();
     test_step_up_half_slab();
     test_wall_collision();
+    test_elytra_and_variants();
     printf("All clib-bedsim C11 unit tests passed!\n");
     return 0;
 }

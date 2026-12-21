@@ -314,6 +314,30 @@ static bool touch_liquid(const bedsim_simulator_t *sim, bedsim_bbox_t bb, bool c
     return false;
 }
 
+static bool touch_climbable(const bedsim_simulator_t *sim, bedsim_bbox_t bb, bool *out_is_scaffolding) {
+    if (out_is_scaffolding) *out_is_scaffolding = false;
+    if (sim->world.get_block_id == NULL) return false;
+    bedsim_bbox_t shrunk = bbox_grow(bb, -0.001f, -0.001f, -0.001f);
+    int32_t x0 = (int32_t)floorf(shrunk.min.x), x1 = (int32_t)floorf(shrunk.max.x);
+    int32_t y0 = (int32_t)floorf(shrunk.min.y), y1 = (int32_t)floorf(shrunk.max.y);
+    int32_t z0 = (int32_t)floorf(shrunk.min.z), z1 = (int32_t)floorf(shrunk.max.z);
+    for (int32_t x = x0; x <= x1; ++x) {
+        for (int32_t y = y0; y <= y1; ++y) {
+            for (int32_t z = z0; z <= z1; ++z) {
+                uint32_t bid = sim->world.get_block_id(sim->world.user_data, x, y, z);
+                bedsim_block_semantics_t sem = query_semantics(sim, bid);
+                if (sem.is_climbable) {
+                    if (out_is_scaffolding && bid == BEDSIM_BLOCK_SCAFFOLDING) {
+                        *out_is_scaffolding = true;
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 static void apply_inside_block_effects(const bedsim_simulator_t *sim, bedsim_movement_state_t *s) {
     if (sim->world.get_block_id == NULL) return;
     bedsim_bbox_t bb = bedsim_state_bounding_box(s, sim->options.use_slide_offset);
@@ -493,16 +517,68 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
             }
         }
         move_relative(s, speed);
-        if (s->pressing_jump) {
+        if (s->swimming) {
+            float pitch_rad = s->rotation.x * 0.017453292f;
+            float look_y = -bedsim_mc_sin(pitch_rad);
+            if (s->impulse.y > 0.0f) {
+                s->vel.y += look_y * 0.02f;
+            } else if (s->pressing_jump) {
+                s->vel.y += 0.04f;
+            }
+        } else if (s->pressing_jump) {
             s->vel.y += 0.04f;
         }
         try_collisions(sim, s, boxes, box_count);
         s->vel.x *= drag;
-        s->vel.y *= in_water ? 0.8f : 0.5f;
+        s->vel.y *= in_water ? (s->swimming ? drag : 0.8f) : 0.5f;
         s->vel.z *= drag;
         if (s->has_gravity && !s->swimming) {
             s->vel.y -= 0.02f;
         }
+    } else if (s->riptide_ticks > 0) {
+        s->vel.x *= 0.99f;
+        s->vel.y *= 0.99f;
+        s->vel.z *= 0.99f;
+        try_collisions(sim, s, boxes, box_count);
+        s->mov = s->vel;
+        s->riptide_ticks--;
+        apply_inside_block_effects(sim, s);
+    } else if (s->gliding) {
+        float yaw_rad   = s->rotation.z * 0.017453292f;
+        float pitch_rad = s->rotation.x * 0.017453292f;
+        float cos_p     = bedsim_mc_cos(pitch_rad);
+        float sin_p     = bedsim_mc_sin(pitch_rad);
+        float sin_y     = bedsim_mc_sin(yaw_rad);
+        float cos_y     = bedsim_mc_cos(yaw_rad);
+        float lx        = -sin_y * cos_p;
+        float lz        = cos_y * cos_p;
+        float h_look    = sqrtf(lx * lx + lz * lz);
+        float h_vel     = sqrtf(s->vel.x * s->vel.x + s->vel.z * s->vel.z);
+        float cos_p_sq  = cos_p * cos_p;
+
+        s->vel.y += -0.08f + cos_p_sq * 0.06f;
+        if (s->vel.y < 0.0f && h_look > 1e-6f) {
+            float d = s->vel.y * -0.1f * cos_p_sq;
+            s->vel.y += d;
+            s->vel.x += lx * d / h_look;
+            s->vel.z += lz * d / h_look;
+        }
+        if (pitch_rad < 0.0f && h_look > 1e-6f) {
+            float d = h_vel * (-sin_p) * 0.04f;
+            s->vel.y += d * 3.2f;
+            s->vel.x -= lx * d / h_look;
+            s->vel.z -= lz * d / h_look;
+        }
+        if (h_look > 1e-6f) {
+            s->vel.x += (lx / h_look * h_vel - s->vel.x) * 0.1f;
+            s->vel.z += (lz / h_look * h_vel - s->vel.z) * 0.1f;
+        }
+        s->vel.x *= 0.99f;
+        s->vel.y *= 0.98f;
+        s->vel.z *= 0.99f;
+        try_collisions(sim, s, boxes, box_count);
+        s->mov = s->vel;
+        apply_inside_block_effects(sim, s);
     } else {
 
         float block_friction = BEDSIM_DEFAULT_BLOCK_FRICTION;
@@ -556,8 +632,23 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         }
 
         float pre_col_vy = s->vel.y;
+        bool is_scaffolding = false;
+        bool on_climbable = touch_climbable(sim, cur_bb, &is_scaffolding);
+        if (on_climbable) {
+            s->vel.x = bedsim_clamp_float(s->vel.x, -0.15f, 0.15f);
+            s->vel.z = bedsim_clamp_float(s->vel.z, -0.15f, 0.15f);
+            if (s->vel.y < -0.15f) s->vel.y = -0.15f;
+            if (s->pressing_sneak && !is_scaffolding) {
+                s->vel.y = 0.0f;
+            }
+        }
+
         try_collisions(sim, s, boxes, box_count);
         s->mov = s->vel;
+
+        if (on_climbable && (s->collide_x || s->collide_z || s->pressing_ascend)) {
+            s->vel.y = is_scaffolding ? BEDSIM_SCAFFOLDING_SPEED : BEDSIM_CLIMB_SPEED;
+        }
 
         if (had_stuck) {
             s->vel = (bedsim_vec3_t){ 0.0f, 0.0f, 0.0f };
@@ -570,15 +661,21 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         }
 
         if (s->has_gravity) {
-            float grav = s->gravity;
-            if (sim->world.get_effect != NULL) {
-                int32_t amp = 0;
-                if (sim->world.get_effect(sim->world.user_data, BEDSIM_EFFECT_SLOW_FALLING, &amp) && s->vel.y <= 0.0f) {
-                    grav = BEDSIM_SLOW_FALLING_GRAVITY;
+            int32_t lev_amp = 0;
+            if (sim->world.get_effect != NULL &&
+                sim->world.get_effect(sim->world.user_data, BEDSIM_EFFECT_LEVITATION, &lev_amp)) {
+                s->vel.y += (BEDSIM_LEVITATION_GRAVITY_MULTIPLIER * (float)(lev_amp + 1) - s->vel.y) * 0.2f;
+            } else if (!on_climbable) {
+                float grav = s->gravity;
+                if (sim->world.get_effect != NULL) {
+                    int32_t amp = 0;
+                    if (sim->world.get_effect(sim->world.user_data, BEDSIM_EFFECT_SLOW_FALLING, &amp) && s->vel.y <= 0.0f) {
+                        grav = BEDSIM_SLOW_FALLING_GRAVITY;
+                    }
                 }
+                s->vel.y -= grav;
+                s->vel.y *= BEDSIM_NORMAL_GRAVITY_MULTIPLIER;
             }
-            s->vel.y -= grav;
-            s->vel.y *= BEDSIM_NORMAL_GRAVITY_MULTIPLIER;
         }
         s->vel.x *= air_or_ground_friction;
         s->vel.z *= air_or_ground_friction;
