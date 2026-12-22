@@ -36,12 +36,13 @@ set_target_properties(clib-bedsim-tests PROPERTIES
 add_test(NAME clib_bedsim_unit_tests COMMAND clib-bedsim-tests)
 
 if(CLIB_BEDSIM_ENABLE_SANITIZERS)
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR
+       (CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "GNU"))
         foreach(target clib-bedsim clib-bedsim-tests)
             target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
             target_link_options(${target} PRIVATE -fsanitize=address,undefined)
         endforeach()
     else()
-        message(FATAL_ERROR "CLIB_BEDSIM_ENABLE_SANITIZERS requires GCC or Clang (ASan and UBSan)")
+        message(FATAL_ERROR "CLIB_BEDSIM_ENABLE_SANITIZERS requires GCC or Clang in GNU driver mode; MSVC and clang-cl do not support this ASan/UBSan combination")
     endif()
 endif()
