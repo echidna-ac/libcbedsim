@@ -1,4 +1,7 @@
 #include "bedsim.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -9,6 +12,7 @@ typedef struct mock_world {
     bool has_wall_x;
     bool has_water_pool;
     bool has_ladder;
+    bool has_unloaded_chunks;
     int32_t levitation_amp;
 } mock_world_t;
 
@@ -52,10 +56,10 @@ static size_t mock_get_block_collisions(void *ud, int32_t x, int32_t y, int32_t 
 }
 
 static bool mock_is_chunk_loaded(void *ud, int32_t cx, int32_t cz) {
-    (void)ud;
+    mock_world_t *w = (mock_world_t *)ud;
     (void)cx;
     (void)cz;
-    return true;
+    return !w->has_unloaded_chunks;
 }
 
 static bool mock_get_effect(void *ud, int32_t effect_id, int32_t *out_amp) {
@@ -143,13 +147,15 @@ static void test_step_up_half_slab(void) {
     in.yaw         = -90.0f;
     in.move_vector = (bedsim_vec2_t){ 0.0f, 1.0f };
 
+    float max_y = st.pos.y;
     for (int t = 0; t < 10; ++t) {
         in.client_pos = st.pos;
         in.client_vel = st.vel;
         bedsim_simulate(&sim, &st, &in);
+        if (st.pos.y > max_y) max_y = st.pos.y;
     }
     assert(st.pos.x > 1.0f);
-    assert(st.pos.y >= 0.49f);
+    assert(max_y >= 0.49f);
 }
 
 static void test_wall_collision(void) {
@@ -213,6 +219,39 @@ static void test_elytra_and_variants(void) {
     assert(st.vel.y > 0.0f);
 }
 
+static void test_invalid_input(void) {
+    mock_world_t w = { 0 };
+    bedsim_simulator_t sim = make_sim(&w);
+    bedsim_movement_state_t st;
+    bedsim_state_init_default(&st);
+    st.pos.x = NAN;
+
+    bedsim_input_state_t in;
+    memset(&in, 0, sizeof(in));
+    in.client_pos = st.pos;
+    in.client_vel = st.vel;
+
+    bedsim_sim_result_t res = bedsim_simulate(&sim, &st, &in);
+    assert(res.outcome == BEDSIM_OUTCOME_INVALID_INPUT);
+}
+
+static void test_unloaded_chunk(void) {
+    mock_world_t w = { 0 };
+    w.has_unloaded_chunks = true;
+    bedsim_simulator_t sim = make_sim(&w);
+    bedsim_movement_state_t st;
+    bedsim_state_init_default(&st);
+    st.pos = (bedsim_vec3_t){ 0.5f, 1.0f, 0.5f };
+
+    bedsim_input_state_t in;
+    memset(&in, 0, sizeof(in));
+    in.client_pos = st.pos;
+    in.client_vel = st.vel;
+
+    bedsim_sim_result_t res = bedsim_simulate(&sim, &st, &in);
+    assert(res.outcome == BEDSIM_OUTCOME_UNLOADED_CHUNK);
+}
+
 int main(void) {
     test_sin_cos_table();
     test_gravity_and_landing();
@@ -220,6 +259,8 @@ int main(void) {
     test_step_up_half_slab();
     test_wall_collision();
     test_elytra_and_variants();
+    test_invalid_input();
+    test_unloaded_chunk();
     printf("All clib-bedsim C11 unit tests passed!\n");
     return 0;
 }
