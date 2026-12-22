@@ -279,7 +279,8 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
 
     s->last_pos  = s->pos;
     s->pos       = (bedsim_vec3_t){ s->pos.x + normal_vel.x, s->pos.y + normal_vel.y, s->pos.z + normal_vel.z };
-    s->vel       = (bedsim_vec3_t){ normal_vel.x, did_step ? y_vel.y : normal_vel.y, normal_vel.z };
+    float out_vy = (y_col && init_vel.y > 0.0f) ? 0.0f : (did_step ? y_vel.y : normal_vel.y);
+    s->vel       = (bedsim_vec3_t){ normal_vel.x, out_vy, normal_vel.z };
     s->collide_x = x_col;
     s->collide_y = y_col;
     s->collide_z = z_col;
