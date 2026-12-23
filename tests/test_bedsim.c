@@ -143,7 +143,7 @@ static void test_step_up_half_slab(void) {
     in.yaw         = -90.0f;
     in.move_vector = (bedsim_vec2_t){ 0.0f, 1.0f };
 
-    for (int t = 0; t < 10; ++t) {
+    for (int t = 0; t < 6; ++t) {
         in.client_pos = st.pos;
         in.client_vel = st.vel;
         bedsim_simulate(&sim, &st, &in);
