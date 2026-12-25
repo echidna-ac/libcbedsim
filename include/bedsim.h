@@ -26,6 +26,7 @@ extern "C" {
 #define BEDSIM_BED_BOUNCE_MULTIPLIER            (-0.75f)
 #define BEDSIM_CLIMB_SPEED                      0.2f
 #define BEDSIM_SCAFFOLDING_SPEED                0.15f
+#define BEDSIM_MAX_CONSUMING_IMPULSE            0.1225f
 #define BEDSIM_MAX_SNEAK_IMPULSE                0.3f
 #define BEDSIM_DEFAULT_UNDERWATER_SPEED         0.02f
 #define BEDSIM_DEFAULT_LAVA_SPEED               0.02f
@@ -43,6 +44,7 @@ extern "C" {
 #define BEDSIM_SNEAKING_EYE_OFFSET              1.27f
 #define BEDSIM_COMPACT_EYE_OFFSET               0.4f
 #define BEDSIM_COLLISION_EPSILON                1e-6f
+#define BEDSIM_WALL_CONTACT_SLACK               1e-4f
 #define BEDSIM_JUMP_DELAY_TICKS                 10u
 #define BEDSIM_SWIM_WATER_GRACE_TICKS           10
 #define BEDSIM_MAX_COLLISION_BOXES_PER_BLOCK    16u

@@ -102,7 +102,8 @@ bedsim_block_semantics_t bedsim_default_block_semantics(uint32_t block_id) {
             break;
         case BEDSIM_BLOCK_SOUL_SAND:
             s.is_soul_sand = true;
-            s.ground_accel_friction_mult = 0.543f;
+            /* Cubed and inverted by the ground speed formula: 1 / 1.225^3 = 0.544 of normal speed. */
+            s.ground_accel_friction_mult = 1.225f;
             s.soul_speed_neutralizes = true;
             break;
         default:

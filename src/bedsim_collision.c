@@ -139,6 +139,8 @@ bedsim_bbox_t bedsim_state_bounding_box(const bedsim_movement_state_t *s, bool u
     float half_w = (width * 0.5f) * scale;
     float h      = height * scale;
     float y_off  = use_slide_offset ? s->slide_offset.y : 0.0f;
+    /* Like Oomph: a player who touches a wall may be a rounding error inside it and must still be stopped by it. */
+    half_w -= BEDSIM_WALL_CONTACT_SLACK;
 
     bedsim_bbox_t bb;
     bb.min = (bedsim_vec3_t){ s->pos.x - half_w, s->pos.y + y_off, s->pos.z - half_w };

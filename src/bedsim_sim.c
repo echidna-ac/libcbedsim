@@ -244,31 +244,39 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
     bool did_step = false;
     if ((x_col || z_col) && (s->on_ground || (y_col && init_vel.y < 0.0f))) {
         bedsim_bbox_t step_bb = bedsim_state_bounding_box(s, sim->options.use_slide_offset);
+        const float   step_top = step_bb.max.y;
         bedsim_vec3_t up_vel  = { 0.0f, BEDSIM_STEP_HEIGHT, 0.0f };
         for (size_t i = 0; i < box_count; ++i) {
+            if (boxes[i].min.y >= step_top) continue;
             up_vel = bedsim_bb_clip_collide(boxes[i], step_bb, up_vel, true, NULL);
         }
         step_bb = bbox_translate(step_bb, (bedsim_vec3_t){ 0.0f, up_vel.y, 0.0f });
 
         bedsim_vec3_t sx_vel = { init_vel.x, 0.0f, 0.0f };
         for (size_t i = 0; i < box_count; ++i) {
+            if (boxes[i].min.y >= step_top) continue;
             sx_vel = bedsim_bb_clip_collide(boxes[i], step_bb, sx_vel, true, NULL);
         }
         step_bb = bbox_translate(step_bb, (bedsim_vec3_t){ sx_vel.x, 0.0f, 0.0f });
 
         bedsim_vec3_t sz_vel = { 0.0f, 0.0f, init_vel.z };
         for (size_t i = 0; i < box_count; ++i) {
+            if (boxes[i].min.y >= step_top) continue;
             sz_vel = bedsim_bb_clip_collide(boxes[i], step_bb, sz_vel, true, NULL);
         }
         step_bb = bbox_translate(step_bb, (bedsim_vec3_t){ 0.0f, 0.0f, sz_vel.z });
 
-        bedsim_vec3_t down_vel = { 0.0f, -up_vel.y + y_vel.y, 0.0f };
+        bedsim_vec3_t down_vel = { 0.0f, -up_vel.y, 0.0f };
         for (size_t i = 0; i < box_count; ++i) {
+            if (boxes[i].min.y >= step_top) continue;
             down_vel = bedsim_bb_clip_collide(boxes[i], step_bb, down_vel, true, NULL);
         }
 
+        step_bb = bbox_translate(step_bb, (bedsim_vec3_t){ 0.0f, down_vel.y, 0.0f });
+
         bedsim_vec3_t step_total = { sx_vel.x, up_vel.y + down_vel.y, sz_vel.z };
-        if (vec3_hz_dist_sqr(step_total) > vec3_hz_dist_sqr(normal_vel)) {
+        if (vec3_hz_dist_sqr(step_total) > vec3_hz_dist_sqr(normal_vel) &&
+            !has_any_intersection(bbox_grow(step_bb, -1e-4f, -1e-4f, -1e-4f), boxes, box_count)) {
             normal_vel = step_total;
             did_step = true;
             x_col = fabsf(init_vel.x - normal_vel.x) > 1e-6f;
@@ -284,9 +292,55 @@ static void try_collisions(const bedsim_simulator_t *sim, bedsim_movement_state_
     s->collide_x = x_col;
     s->collide_y = y_col;
     s->collide_z = z_col;
-    s->on_ground = did_step ||
+    s->on_ground = (did_step && init_vel.y <= 0.0f) ||
                    (y_col && init_vel.y < 0.0f) ||
                    (s->on_ground && !y_col && fabsf(init_vel.y) <= 1e-5f);
+}
+
+static float shrink_edge_move(float v) {
+    const float step = 0.05f;
+    if (v < step && v >= -step) return 0.0f;
+    return (v > 0.0f) ? v - step : v + step;
+}
+
+static bool has_support(bedsim_bbox_t bb, float dx, float dz, const bedsim_bbox_t *boxes, size_t count) {
+    return has_any_intersection(
+        bbox_translate(bb, (bedsim_vec3_t){ dx, -BEDSIM_STEP_HEIGHT * 1.01f, dz }), boxes, count);
+}
+
+/* A sneaking player on the ground cannot walk off an edge deeper than the step height. */
+static void avoid_edge(const bedsim_simulator_t *sim, bedsim_movement_state_t *s,
+                       const bedsim_bbox_t *boxes, size_t box_count) {
+    if (sim->world.get_block_collisions == NULL || !s->sneaking || !s->on_ground || s->vel.y > 0.0f) {
+        return;
+    }
+    bedsim_bbox_t bb = bbox_grow(bedsim_state_bounding_box(s, sim->options.use_slide_offset),
+                                 -0.025f, 0.0f, -0.025f);
+    float mx = s->vel.x;
+    float mz = s->vel.z;
+    int   budget = 1000;
+    while (mx != 0.0f && budget-- > 0 && !has_support(bb, mx, 0.0f, boxes, box_count)) {
+        mx = shrink_edge_move(mx);
+    }
+    while (mz != 0.0f && budget-- > 0 && !has_support(bb, 0.0f, mz, boxes, box_count)) {
+        mz = shrink_edge_move(mz);
+    }
+    while (mx != 0.0f && mz != 0.0f && budget-- > 0 && !has_support(bb, mx, mz, boxes, box_count)) {
+        mx = shrink_edge_move(mx);
+        mz = shrink_edge_move(mz);
+    }
+    s->vel.x = mx;
+    s->vel.z = mz;
+}
+
+static bedsim_block_semantics_t semantics_below(const bedsim_simulator_t *sim, const bedsim_movement_state_t *s,
+                                                float depth) {
+    if (sim->world.get_block_id == NULL) {
+        return bedsim_default_block_semantics(BEDSIM_BLOCK_AIR);
+    }
+    return query_semantics(sim, sim->world.get_block_id(sim->world.user_data, (int32_t)floorf(s->pos.x),
+                                                        (int32_t)floorf(s->pos.y - depth),
+                                                        (int32_t)floorf(s->pos.z)));
 }
 
 static bool touch_liquid(const bedsim_simulator_t *sim, bedsim_bbox_t bb, bool check_water, bool check_lava) {
@@ -310,30 +364,6 @@ static bool touch_liquid(const bedsim_simulator_t *sim, bedsim_bbox_t bb, bool c
                 uint32_t bid = sim->world.get_block_id(sim->world.user_data, x, y, z);
                 bedsim_block_semantics_t sem = query_semantics(sim, bid);
                 if ((check_water && sem.is_water) || (check_lava && sem.is_lava)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
-static bool touch_climbable(const bedsim_simulator_t *sim, bedsim_bbox_t bb, bool *out_is_scaffolding) {
-    if (out_is_scaffolding) *out_is_scaffolding = false;
-    if (sim->world.get_block_id == NULL) return false;
-    bedsim_bbox_t shrunk = bbox_grow(bb, -0.001f, -0.001f, -0.001f);
-    int32_t x0 = (int32_t)floorf(shrunk.min.x), x1 = (int32_t)floorf(shrunk.max.x);
-    int32_t y0 = (int32_t)floorf(shrunk.min.y), y1 = (int32_t)floorf(shrunk.max.y);
-    int32_t z0 = (int32_t)floorf(shrunk.min.z), z1 = (int32_t)floorf(shrunk.max.z);
-    for (int32_t x = x0; x <= x1; ++x) {
-        for (int32_t y = y0; y <= y1; ++y) {
-            for (int32_t z = z0; z <= z1; ++z) {
-                uint32_t bid = sim->world.get_block_id(sim->world.user_data, x, y, z);
-                bedsim_block_semantics_t sem = query_semantics(sim, bid);
-                if (sem.is_climbable) {
-                    if (out_is_scaffolding && bid == BEDSIM_BLOCK_SCAFFOLDING) {
-                        *out_is_scaffolding = true;
-                    }
                     return true;
                 }
             }
@@ -414,6 +444,9 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
     s->pressing_jump    = input->jumping;
     s->pressing_ascend  = input->ascend_block || input->jumping;
     s->pressing_descend = input->descend_block || input->sneaking;
+    if (!s->pressing_jump) {
+        s->jump_delay = 0;
+    }
 
     if (input->start_flying && s->trust_fly_status) {
         s->flying = true;
@@ -442,7 +475,9 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
     float my = bedsim_clamp_float(input->move_vector.y, -1.0f, 1.0f);
     if (input->move_vector_is_raw) {
         float mult = 1.0f;
-        if (input->using_consumable || input->using_item) {
+        if (input->using_consumable) {
+            mult *= BEDSIM_MAX_CONSUMING_IMPULSE;
+        } else if (input->using_item) {
             mult *= 0.35f;
         }
         if (s->sneaking) {
@@ -547,7 +582,7 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         s->mov = s->vel;
         s->riptide_ticks--;
         apply_inside_block_effects(sim, s);
-    } else if (s->gliding) {
+    } else if (s->gliding && !s->on_ground) {
         float yaw_rad   = s->rotation.z * 0.017453292f;
         float pitch_rad = s->rotation.x * 0.017453292f;
         float cos_p     = bedsim_mc_cos(pitch_rad);
@@ -577,6 +612,13 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
             s->vel.x += (lx / h_look * h_vel - s->vel.x) * 0.1f;
             s->vel.z += (lz / h_look * h_vel - s->vel.z) * 0.1f;
         }
+        if (s->glide_boost_ticks > 0) {
+            float ly = -sin_p;
+            s->vel.x += lx * 0.1f + (lx * 1.5f - s->vel.x) * 0.5f;
+            s->vel.y += ly * 0.1f + (ly * 1.5f - s->vel.y) * 0.5f;
+            s->vel.z += lz * 0.1f + (lz * 1.5f - s->vel.z) * 0.5f;
+            s->glide_boost_ticks--;
+        }
         s->vel.x *= 0.99f;
         s->vel.y *= 0.98f;
         s->vel.z *= 0.99f;
@@ -584,17 +626,13 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         s->mov = s->vel;
         apply_inside_block_effects(sim, s);
     } else {
+        s->gliding = false;
 
         float block_friction = BEDSIM_DEFAULT_BLOCK_FRICTION;
         float accel_mult     = 1.0f;
-        bedsim_block_semantics_t ground_sem = bedsim_default_block_semantics(BEDSIM_BLOCK_AIR);
 
         if (s->on_ground && sim->world.get_block_id != NULL) {
-            int32_t gx = (int32_t)floorf(s->pos.x);
-            int32_t gy = (int32_t)floorf(s->pos.y - 0.2f);
-            int32_t gz = (int32_t)floorf(s->pos.z);
-            uint32_t gbid = sim->world.get_block_id(sim->world.user_data, gx, gy, gz);
-            ground_sem = query_semantics(sim, gbid);
+            bedsim_block_semantics_t ground_sem = semantics_below(sim, s, 0.5f);
             block_friction = ground_sem.ground_friction;
             accel_mult     = ground_sem.ground_accel_friction_mult;
         }
@@ -636,30 +674,46 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
         }
 
         float pre_col_vy = s->vel.y;
-        bool is_scaffolding = false;
-        bool on_climbable = touch_climbable(sim, cur_bb, &is_scaffolding);
-        if (on_climbable) {
-            s->vel.x = bedsim_clamp_float(s->vel.x, -0.15f, 0.15f);
-            s->vel.z = bedsim_clamp_float(s->vel.z, -0.15f, 0.15f);
-            if (s->vel.y < -0.15f) s->vel.y = -0.15f;
-            if (s->pressing_sneak && !is_scaffolding) {
-                s->vel.y = 0.0f;
+        /* Only the block at the feet counts; collide_x and collide_z are still those of the previous tick here. */
+        const uint32_t feet_block = (sim->world.get_block_id != NULL)
+            ? sim->world.get_block_id(sim->world.user_data, (int32_t)floorf(s->pos.x), (int32_t)floorf(s->pos.y),
+                                      (int32_t)floorf(s->pos.z))
+            : BEDSIM_BLOCK_AIR;
+        if (query_semantics(sim, feet_block).is_climbable) {
+            const bool  scaffolding = feet_block == BEDSIM_BLOCK_SCAFFOLDING;
+            if (s->vel.y < -BEDSIM_CLIMB_SPEED) s->vel.y = -BEDSIM_CLIMB_SPEED;
+            if (s->pressing_jump || s->pressing_ascend || (!scaffolding && (s->collide_x || s->collide_z))) {
+                s->vel.y = scaffolding ? BEDSIM_SCAFFOLDING_SPEED : BEDSIM_CLIMB_SPEED;
             }
+            if (s->sneaking && !scaffolding && s->vel.y < 0.0f) s->vel.y = 0.0f;
         }
 
+        avoid_edge(sim, s, boxes, box_count);
+
+        const bool  was_on_ground = s->on_ground;
+        const float pre_col_y     = s->pos.y;
         try_collisions(sim, s, boxes, box_count);
+
+        const bedsim_block_semantics_t under = semantics_below(sim, s, 0.2f);
+        if (under.is_slime && s->on_ground && !s->sneaking && !s->pressing_sneak &&
+            s->pos.y == pre_col_y && fabsf(s->vel.y) < 0.1f) {
+            const float slow = 0.4f + fabsf(s->vel.y) * 0.2f;
+            s->vel.x *= slow;
+            s->vel.z *= slow;
+        }
         s->mov = s->vel;
 
-        if (on_climbable && (s->collide_x || s->collide_z || s->pressing_ascend)) {
-            s->vel.y = is_scaffolding ? BEDSIM_SCAFFOLDING_SPEED : BEDSIM_CLIMB_SPEED;
-        }
+        /* Motion into a surface is lost; the clipped remainder does not carry into the next tick. */
+        if (s->collide_x) s->vel.x = 0.0f;
+        if (s->collide_y) s->vel.y = 0.0f;
+        if (s->collide_z) s->vel.z = 0.0f;
 
         if (had_stuck) {
             s->vel = (bedsim_vec3_t){ 0.0f, 0.0f, 0.0f };
-        } else if (s->collide_y && pre_col_vy < 0.0f) {
-            if (ground_sem.is_slime && !s->pressing_sneak) {
+        } else if (s->collide_y && !was_on_ground && pre_col_vy < 0.0f) {
+            if (under.is_slime && !s->pressing_sneak) {
                 s->vel.y = pre_col_vy * BEDSIM_SLIME_BOUNCE_MULTIPLIER;
-            } else if (ground_sem.is_bed && !s->pressing_sneak) {
+            } else if (under.is_bed && !s->pressing_sneak) {
                 s->vel.y = pre_col_vy * BEDSIM_BED_BOUNCE_MULTIPLIER;
             }
         }
@@ -669,7 +723,7 @@ bedsim_sim_result_t bedsim_simulate(const bedsim_simulator_t *sim,
             if (sim->world.get_effect != NULL &&
                 sim->world.get_effect(sim->world.user_data, BEDSIM_EFFECT_LEVITATION, &lev_amp)) {
                 s->vel.y += (BEDSIM_LEVITATION_GRAVITY_MULTIPLIER * (float)(lev_amp + 1) - s->vel.y) * 0.2f;
-            } else if (!on_climbable) {
+            } else {
                 float grav = s->gravity;
                 if (sim->world.get_effect != NULL) {
                     int32_t amp = 0;
