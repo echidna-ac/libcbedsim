@@ -11,6 +11,11 @@ target_include_directories(clib-bedsim PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# The C math functions live in a separate library on Linux
+if(UNIX AND NOT APPLE)
+    target_link_libraries(clib-bedsim PUBLIC m)
+endif()
+
 set_target_properties(clib-bedsim PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
